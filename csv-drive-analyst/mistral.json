@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 3,
+  "kind": "agent",
+  "name": "csv-drive-analyst",
+  "modules": []
+}

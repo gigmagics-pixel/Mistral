@@ -1,0 +1,13 @@
+[project]
+name = "csv-drive-analyst"
+version = "0.1.0"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "mistralai-agents[bashkit,cloud]==1.2.1",
+    "pandas>=3.1.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
