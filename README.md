@@ -10,7 +10,7 @@ Two Agents SDK projects, each deployable as a managed agent on Mistral Cloud:
 ## Prerequisites
 
 - A Mistral plan with managed deployments (pay-as-you-go or Enterprise).
-- A Mistral API key (`MISTRAL_API_KEY`) whose user has a workspace role with Workflows access (Developer or Workspace Contributor) **and** the `cloud_user` (Mistral Cloud User) role — both agents create a session sandbox.
+- A Mistral API key (`MISTRAL_API_KEY`) whose user has a workspace role with Workflows access (Developer or Workspace Contributor). The editorial agent also needs the `cloud_user` (Mistral Cloud User) role for its Mistral Cloud sandbox; the CSV agent does not (it uses the in-process bash sandbox).
 - GitHub connected in Mistral Studio, and the Mistral GitHub App installed on this repository, so managed deployments can build from a pushed commit.
 - For the CSV agent: the `google_drive_mcp` connector connected by each session user (it acts on their behalf).
 - For the editorial agent: the Registry skill `kaleidoscope-editorial-desk-house-rules` shared with the workspace (done), and the "Editorial Desk house rules" Library for Vibe chat use.

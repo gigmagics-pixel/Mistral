@@ -10,7 +10,7 @@ A conversational data analyst agent for CSV files in your Google Drive. You shar
 4. `describe_columns`, `filter_rows` and `group_by_aggregate` compute in Python from the stored file and return real numbers.
 5. Follow-ups in the same conversation reuse the same `dataset_id`; the data stays in the session sandbox until the session ends. You never re-share the file.
 
-The model has no shell or file tools (`MistralSandbox(access="none")`); only the four fixed tools can use the sandbox, so there is no arbitrary code execution. Filters are structured conditions (column, operator, value), never code.
+The model has no shell or file tools (`BashkitSandbox(access="none")`); only the four fixed tools can use the session workspace, so there is no arbitrary code execution. The in-process bash sandbox needs no Mistral Cloud sandbox or `cloud_user` role. Filters are structured conditions (column, operator, value), never code.
 
 ## Tools
 
@@ -29,7 +29,7 @@ Limits: CSVs up to 8 MB; the file content passes through the conversation once a
 uv sync --frozen
 uv run --env-file .env python main.py   # set MISTRAL_API_KEY in .env first
 uv run pytest tests/ -q                 # unit tests of the fixed tools
-uv run agents chat                      # local chat (needs the cloud_user role for the sandbox)
+uv run agents chat                      # local chat
 ```
 
 ## Deploy
@@ -43,4 +43,4 @@ uv run --env-file .env agents chat csv-drive-analyst
 
 The agent also runs in Vibe Code Web: start a session with the deployed agent `csv-drive-analyst`.
 
-Requires: a Mistral plan with managed deployments (pay-as-you-go or Enterprise), a workspace role with Workflows access, and the `cloud_user` (Mistral Cloud User) role for the sandbox.
+Requires: a Mistral plan with managed deployments (pay-as-you-go or Enterprise) and a workspace role with Workflows access. No `cloud_user` role is needed: the session workspace uses the in-process bash sandbox.

@@ -191,10 +191,10 @@ class _FakeCtx:
 
 
 def test_store_dataset_reports_sandbox_unavailable():
-    with pytest.raises(agents.ToolError, match="cloud sandbox could not be created"):
+    with pytest.raises(agents.ToolError, match="sandbox could not be created"):
         asyncio.run(analyst._store_dataset(_FakeCtx(), "abc123", b"a,b\n1,2\n"))
 
 
 def test_load_frame_reports_sandbox_unavailable():
-    with pytest.raises(agents.ToolError, match="cloud sandbox could not be created"):
+    with pytest.raises(agents.ToolError, match="sandbox could not be created"):
         asyncio.run(analyst._load_frame(_FakeCtx(), "abc123"))

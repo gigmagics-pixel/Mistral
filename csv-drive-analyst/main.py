@@ -15,9 +15,8 @@ WRITE_CHUNK_BYTES = 256 * 1024
 _DATASET_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 _SANDBOX_UNAVAILABLE = (
-    "The session workspace is unavailable: the agent's cloud sandbox could not be created. "
-    "This is an account configuration issue (the Mistral Cloud User role), not a problem with your CSV. "
-    "Once it is fixed, ask me to load the file again."
+    "The session workspace is unavailable: the agent's sandbox could not be created or is not accessible. "
+    "This is a configuration issue, not a problem with your CSV. Once it is fixed, ask me to load the file again."
 )
 
 INSTRUCTIONS = """You are a data analyst assistant. The user asks questions in plain language about CSV files stored in their Google Drive.
@@ -275,5 +274,5 @@ agent = agents.Agent(
     instructions=INSTRUCTIONS,
     tools=[load_csv, describe_columns, filter_rows, group_by_aggregate],
     connectors=[agents.connector("google_drive_mcp")],
-    environment=agents.MistralSandbox(access="none"),
+    environment=agents.BashkitSandbox(access="none"),
 )
