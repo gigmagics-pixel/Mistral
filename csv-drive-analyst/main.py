@@ -14,6 +14,12 @@ MAX_CSV_BYTES = 8 * 1024 * 1024
 WRITE_CHUNK_BYTES = 256 * 1024
 _DATASET_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
+_SANDBOX_UNAVAILABLE = (
+    "The session workspace is unavailable: the agent's cloud sandbox could not be created. "
+    "This is an account configuration issue (the Mistral Cloud User role), not a problem with your CSV. "
+    "Once it is fixed, ask me to load the file again."
+)
+
 INSTRUCTIONS = """You are a data analyst assistant. The user asks questions in plain language about CSV files stored in their Google Drive.
 
 Working rules:
@@ -24,7 +30,8 @@ Working rules:
 5. When the user shares a different file, load it with load_csv and say which dataset_id your answers now use.
 6. Always mention the file name or dataset_id your answer is based on.
 7. If a tool returns an error, tell the user exactly what went wrong and what they can check.
-8. Present results as short answers with the real numbers; use a small table when listing rows or groups.
+8. If a tool fails, report the exact error and stop. Never work around a failure by creating or modifying files in Google Drive or by taking other actions the user did not ask for.
+9. Present results as short answers with the real numbers; use a small table when listing rows or groups.
 """
 
 
@@ -45,7 +52,10 @@ async def _store_dataset(ctx: agents.ToolCallbackContext, dataset_id: str, conte
             command = f"mkdir -p {DATASETS_DIR} && printf '%s' '{encoded}' | base64 -d > '{path}'"
         else:
             command = f"printf '%s' '{encoded}' | base64 -d >> '{path}'"
-        result = await ctx.sandbox.execute(command)
+        try:
+            result = await ctx.sandbox.execute(command)
+        except RuntimeError:
+            raise agents.ToolError(_SANDBOX_UNAVAILABLE) from None
         if result.exit_code != 0:
             detail = result.stderr.strip() or f"exit code {result.exit_code}"
             raise agents.ToolError(f"Could not store the CSV in the session workspace: {detail}")
@@ -55,6 +65,8 @@ async def _load_frame(ctx: agents.ToolCallbackContext, dataset_id: str) -> pd.Da
     path = _dataset_path(dataset_id)
     try:
         raw = await ctx.sandbox.read_file(path, max_bytes=MAX_CSV_BYTES)
+    except RuntimeError:
+        raise agents.ToolError(_SANDBOX_UNAVAILABLE) from None
     except FileNotFoundError:
         raise agents.ToolError(
             f"No dataset '{dataset_id}' exists in this session. Ask the user to share the CSV file again and load it with load_csv."

@@ -176,3 +176,25 @@ def test_dataset_path_rejects_unsafe_ids():
     with pytest.raises(agents.ToolError, match="Invalid dataset id"):
         analyst._dataset_path("has spaces")
     assert analyst._dataset_path("abc123_XYZ-9") == "datasets/abc123_XYZ-9.csv"
+
+
+class _BrokenSandbox:
+    async def execute(self, command):
+        raise RuntimeError("The current session has no accessible executable sandbox")
+
+    async def read_file(self, path, max_bytes=1024):
+        raise RuntimeError("The current session has no accessible executable sandbox")
+
+
+class _FakeCtx:
+    sandbox = _BrokenSandbox()
+
+
+def test_store_dataset_reports_sandbox_unavailable():
+    with pytest.raises(agents.ToolError, match="cloud sandbox could not be created"):
+        asyncio.run(analyst._store_dataset(_FakeCtx(), "abc123", b"a,b\n1,2\n"))
+
+
+def test_load_frame_reports_sandbox_unavailable():
+    with pytest.raises(agents.ToolError, match="cloud sandbox could not be created"):
+        asyncio.run(analyst._load_frame(_FakeCtx(), "abc123"))
