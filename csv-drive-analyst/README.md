@@ -6,11 +6,11 @@ A conversational data analyst agent for CSV files in your Google Drive. You shar
 
 1. You share a Google Drive link or file name in a session with the agent.
 2. The agent uses the `google_drive_mcp` connector (as you, the session user) to find and download the CSV.
-3. `load_csv` stores the content in the session's private sandbox workspace under a content-addressed `dataset_id` and returns a summary (rows, columns, types, preview).
+3. `load_csv` stores the content in the agent worker's memory under a content-addressed `dataset_id` and returns a summary (rows, columns, types, preview).
 4. `describe_columns`, `filter_rows` and `group_by_aggregate` compute in Python from the stored file and return real numbers.
 5. Follow-ups in the same conversation reuse the same `dataset_id`; the data stays in the session sandbox until the session ends. You never re-share the file.
 
-The model has no shell or file tools (`BashkitSandbox(access="none")`); only the four fixed tools can use the session workspace, so there is no arbitrary code execution. The in-process bash sandbox needs no Mistral Cloud sandbox or `cloud_user` role. Filters are structured conditions (column, operator, value), never code.
+The agent runs with no sandbox at all: datasets live in the worker's memory, so there is no arbitrary code execution and no Mistral Cloud sandbox or `cloud_user` role is needed. If a worker restart ever loses the store, the tools ask for a reload instead of failing. Filters are structured conditions (column, operator, value), never code.
 
 ## Tools
 
@@ -43,4 +43,4 @@ uv run --env-file .env agents chat csv-drive-analyst
 
 The agent also runs in Vibe Code Web: start a session with the deployed agent `csv-drive-analyst`.
 
-Requires: a Mistral plan with managed deployments (pay-as-you-go or Enterprise) and a workspace role with Workflows access. No `cloud_user` role is needed: the session workspace uses the in-process bash sandbox.
+Requires: a Mistral plan with managed deployments (pay-as-you-go or Enterprise) and a workspace role with Workflows access. No `cloud_user` role and no sandbox are needed.

@@ -1,7 +1,5 @@
-import base64
 import hashlib
 import json
-import re
 from io import BytesIO
 from typing import Annotated, Any, Literal
 
@@ -9,15 +7,12 @@ import pandas as pd
 from pydantic import BaseModel, Field
 from mistralai import agents
 
-DATASETS_DIR = "datasets"
 MAX_CSV_BYTES = 8 * 1024 * 1024
-WRITE_CHUNK_BYTES = 256 * 1024
-_DATASET_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
-_SANDBOX_UNAVAILABLE = (
-    "The session workspace is unavailable: the agent's sandbox could not be created or is not accessible. "
-    "This is a configuration issue, not a problem with your CSV. Once it is fixed, ask me to load the file again."
-)
+# Datasets loaded in this conversation, kept in the agent worker's memory.
+# Content-addressed, so loading the same file twice is idempotent. If a worker
+# restart ever loses the store, the tools ask for a reload instead of failing.
+_DATASETS: dict[str, bytes] = {}
 
 INSTRUCTIONS = """You are a data analyst assistant. The user asks questions in plain language about CSV files stored in their Google Drive.
 
@@ -25,55 +20,13 @@ Working rules:
 1. When the user shares a Google Drive link, file name or question about a file, use the Google Drive connector tools to find the file and download its content.
 2. Call load_csv once with the file's complete text content and its name. It returns a dataset_id and a summary of the data.
 3. Answer every question with describe_columns, filter_rows and group_by_aggregate called on that dataset_id. All numbers, counts and aggregates must come from these tools. Never calculate or estimate them yourself.
-4. Follow-up questions in this conversation reuse the same dataset_id. The file remains available for the whole session; never ask the user to share it again.
+4. Follow-up questions in this conversation reuse the same dataset_id. The file remains available for the session; never ask the user to share it again unless a tool tells you the dataset was lost and must be reloaded.
 5. When the user shares a different file, load it with load_csv and say which dataset_id your answers now use.
 6. Always mention the file name or dataset_id your answer is based on.
 7. If a tool returns an error, tell the user exactly what went wrong and what they can check.
 8. If a tool fails, report the exact error and stop. Never work around a failure by creating or modifying files in Google Drive or by taking other actions the user did not ask for.
 9. Present results as short answers with the real numbers; use a small table when listing rows or groups.
 """
-
-
-def _dataset_path(dataset_id: str) -> str:
-    if not _DATASET_ID.fullmatch(dataset_id):
-        raise agents.ToolError(
-            f"Invalid dataset id {dataset_id!r}. Use the dataset_id returned by load_csv."
-        )
-    return f"{DATASETS_DIR}/{dataset_id}.csv"
-
-
-async def _store_dataset(ctx: agents.ToolCallbackContext, dataset_id: str, content: bytes) -> None:
-    path = _dataset_path(dataset_id)
-    chunks = [content[i : i + WRITE_CHUNK_BYTES] for i in range(0, len(content), WRITE_CHUNK_BYTES)] or [b""]
-    for index, chunk in enumerate(chunks):
-        encoded = base64.b64encode(chunk).decode("ascii")
-        if index == 0:
-            command = f"mkdir -p {DATASETS_DIR} && printf '%s' '{encoded}' | base64 -d > '{path}'"
-        else:
-            command = f"printf '%s' '{encoded}' | base64 -d >> '{path}'"
-        try:
-            result = await ctx.sandbox.execute(command)
-        except RuntimeError:
-            raise agents.ToolError(_SANDBOX_UNAVAILABLE) from None
-        if result.exit_code != 0:
-            detail = result.stderr.strip() or f"exit code {result.exit_code}"
-            raise agents.ToolError(f"Could not store the CSV in the session workspace: {detail}")
-
-
-async def _load_frame(ctx: agents.ToolCallbackContext, dataset_id: str) -> pd.DataFrame:
-    path = _dataset_path(dataset_id)
-    try:
-        raw = await ctx.sandbox.read_file(path, max_bytes=MAX_CSV_BYTES)
-    except RuntimeError:
-        raise agents.ToolError(_SANDBOX_UNAVAILABLE) from None
-    except FileNotFoundError:
-        raise agents.ToolError(
-            f"No dataset '{dataset_id}' exists in this session. Ask the user to share the CSV file again and load it with load_csv."
-        ) from None
-    try:
-        return pd.read_csv(BytesIO(raw))
-    except Exception as error:
-        raise agents.ToolError(f"Could not parse the stored CSV: {error}") from None
 
 
 def _records(frame: pd.DataFrame) -> list[dict[str, Any]]:
@@ -90,6 +43,19 @@ def _column_summary(frame: pd.DataFrame, column: str) -> dict[str, Any]:
         "unique": int(series.nunique(dropna=True)),
         "samples": [str(value) for value in series.dropna().unique()[:5]],
     }
+
+
+def _load_frame(dataset_id: str) -> pd.DataFrame:
+    content = _DATASETS.get(dataset_id)
+    if content is None:
+        raise agents.ToolError(
+            f"Dataset '{dataset_id}' is not loaded in this worker (it may have restarted). "
+            "Ask the user to share the CSV again, or reload it with load_csv using the content from this conversation."
+        )
+    try:
+        return pd.read_csv(BytesIO(content))
+    except Exception as error:
+        raise agents.ToolError(f"Could not parse the stored CSV: {error}") from None
 
 
 class FilterCondition(BaseModel):
@@ -112,15 +78,14 @@ class Aggregate(BaseModel):
 
 @agents.tool
 async def load_csv(
-    ctx: agents.ToolCallbackContext, /,
     csv_text: Annotated[str, Field(description="The complete text content of the CSV file, exactly as downloaded from Google Drive.")],
     file_name: Annotated[str, Field(description="The original file name, for reference in answers.")],
 ) -> dict[str, Any]:
-    """Load a CSV file into this conversation's session workspace and summarize it.
+    """Load a CSV file into this conversation and summarize it.
 
     Call this once for each file the user shares. It returns a dataset_id and a summary.
     Pass that dataset_id to describe_columns, filter_rows and group_by_aggregate for every
-    follow-up question in this conversation; the data stays available for the whole session.
+    follow-up question in this conversation; the data stays available for the session.
     """
     content = csv_text.encode("utf-8")
     if len(content) > MAX_CSV_BYTES:
@@ -128,7 +93,7 @@ async def load_csv(
             f"The file is {len(content)} bytes; the maximum supported is {MAX_CSV_BYTES} bytes. Ask the user for a smaller CSV or a subset."
         )
     dataset_id = hashlib.sha256(content).hexdigest()[:16]
-    await _store_dataset(ctx, dataset_id, content)
+    _DATASETS[dataset_id] = content
     frame = pd.read_csv(BytesIO(content))
     return {
         "dataset_id": dataset_id,
@@ -140,9 +105,9 @@ async def load_csv(
 
 
 @agents.tool
-async def describe_columns(ctx: agents.ToolCallbackContext, /, dataset_id: str) -> dict[str, Any]:
+async def describe_columns(dataset_id: str) -> dict[str, Any]:
     """Describe the columns of a loaded dataset: names, types, null counts, unique counts and sample values."""
-    frame = await _load_frame(ctx, dataset_id)
+    frame = _load_frame(dataset_id)
     return {
         "dataset_id": dataset_id,
         "rows": int(len(frame)),
@@ -193,13 +158,12 @@ def _apply_condition(frame: pd.DataFrame, condition: FilterCondition) -> pd.Seri
 
 @agents.tool
 async def filter_rows(
-    ctx: agents.ToolCallbackContext, /,
     dataset_id: str,
     conditions: Annotated[list[FilterCondition], Field(description="Conditions combined with AND. Each names a column, an operator and a value.")],
     limit: Annotated[int, Field(description="Maximum number of rows to return.", ge=1, le=500)] = 100,
 ) -> dict[str, Any]:
     """Return the rows of a loaded dataset that match all given conditions, with the total match count."""
-    frame = await _load_frame(ctx, dataset_id)
+    frame = _load_frame(dataset_id)
     mask = pd.Series(True, index=frame.index)
     for condition in conditions:
         mask &= _apply_condition(frame, condition)
@@ -214,7 +178,6 @@ async def filter_rows(
 
 @agents.tool
 async def group_by_aggregate(
-    ctx: agents.ToolCallbackContext, /,
     dataset_id: str,
     group_by: Annotated[list[str], Field(description="Columns to group by, in order.")],
     aggregates: Annotated[list[Aggregate], Field(description="Aggregations to compute for each group.")],
@@ -222,7 +185,7 @@ async def group_by_aggregate(
     """Compute group-by aggregates over a loaded dataset: sum, average, count, min, max or distinct count per group."""
     if not group_by:
         raise agents.ToolError("group_by needs at least one column.")
-    frame = await _load_frame(ctx, dataset_id)
+    frame = _load_frame(dataset_id)
     for column in [*group_by, *[agg.column for agg in aggregates if agg.column != "*"]]:
         if column not in frame.columns:
             raise agents.ToolError(
@@ -274,5 +237,4 @@ agent = agents.Agent(
     instructions=INSTRUCTIONS,
     tools=[load_csv, describe_columns, filter_rows, group_by_aggregate],
     connectors=[agents.connector("google_drive_mcp")],
-    environment=agents.BashkitSandbox(access="none"),
 )
